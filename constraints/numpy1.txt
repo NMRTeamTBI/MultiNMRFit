@@ -1,0 +1,10 @@
+# Optional NumPy 1.x compatibility environment (tested on Python 3.12).
+# Install with: python -m pip install -c constraints/numpy1.txt .
+numpy==1.26.4
+pandas==2.2.2
+scipy==1.12.0
+streamlit==1.40.2
+plotly==5.18.0
+nmrglue==0.12
+sess-i==0.2.1
+pyarrow==25.0.1

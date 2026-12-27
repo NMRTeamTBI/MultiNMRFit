@@ -1,28 +1,37 @@
 Frequently asked questions (FAQ)
 ================================
 
+.. _failed_gui:
+
 I cannot start MultiNMRFit graphical user interface, can you help me?
 -------------------------------------------------------------------
 
-If you  installed MultiNMRFit following our standard procedure and that you are unable
-to start MultiNMRFit by opening a terminal and typing :samp:`nmrfit`, then there is indeed
-something wrong. Do not panic, we are here to help!
-Please follow this simple procedure:
+The most common cause is a conflicting scientific Python environment.
+First activate the environment in which MultiNMRFit was installed and run:
 
-1. The first step of the debugging process will be to get a *traceback*, i.e.
-   a message telling us what is actually going wrong. You should see this message in the terminal you opened.
+.. code-block:: bash
 
-2. Read the traceback and try to understand what is going wrong:
+   python --version
+   python -m pip check
+   python -m multinmrfit --diagnose
+   python -m multinmrfit
 
-   * If it is related to your system or your Python installation, you will need to ask some
-     help from your local system administrator or your IT department so they could
-     guide you toward a clean installation. Tell them that you wanted "to use the graphical
-     user interface of MultiNMRFit, a Python 3.8+ software" and what you did so
-     far (installation), give them the traceback and a link toward the
-     documentation. They should know what to do.
-   * If you believe the problem is in MultiNMRFit or that your local system administrator
-     told you so, then you probably have found a bug! We would greatly appreciate
-     if you could open a new issue on our `issue tracker  <https://github.com/NMRTeamTBI/MultiNMRFit/issues>`_.
+If imports fail or pip reports incompatible dependencies, create a new Python
+3.12 environment following the installation guide, instead of changing only
+NumPy. If you still encounter a problem, open an issue on our
+`issue tracker <https://github.com/NMRTeamTBI/MultiNMRFit/issues>`_ with
+the complete diagnostic output, operating system, installation commands and
+traceback. Remove private paths or experimental data before sharing.
+
+MultiNMRFit supports NumPy 1.26 and NumPy 2.x. A newer NumPy version may
+require compatible versions of pandas and SciPy as well. PyArrow versions
+requiring NumPy 2 are excluded to keep the NumPy 1.26 installation supported.
+The optional `constraints/numpy1.txt` file in the source repository defines
+a tested legacy dependency combination for Python 3.12.
+
+If an existing process file cannot be reopened, try the same Python and
+dependency versions that created it. Only load trusted pickle files and
+retain a backup plus TSV exports.
 
 An error has been raised. What should I do?
 -------------------------------------------

@@ -1,11 +1,8 @@
 from __future__ import annotations  # Importing annotations from future versions of Python
 
-import numpy as np  # Importing the numpy library for numerical operations
+from scipy.integrate import trapezoid
 import pandas as pd  # Importing the pandas library for data manipulation
 
-# np.trapz deprecated in numpy 2.4.0, use np.trapezoid
-# this code maintains compatibility
-np.trapezoid = getattr(np, "trapezoid", np.trapz)
 
 
 class Model(object):
@@ -40,6 +37,8 @@ class Model(object):
             pandas.DataFrame: The default parameters for the model.
         """
         self._params = pd.DataFrame(dict((k, self.default_params[k]) for k in ('model', 'par', 'ini', 'lb', 'ub')))
+        # Parameter tables must accept floating-point edits and scaling.
+        self._params = self._params.astype({'ini': float, 'lb': float, 'ub': float})
         return self._params
 
     def set_default_cnstr_wd(self):
@@ -50,6 +49,7 @@ class Model(object):
             pandas.DataFrame: The default constraint window for the model.
         """
         self._cnstr_wd = pd.DataFrame(dict((k, self.default_params[k]) for k in ('model', 'par', 'shift_allowed', 'relative')))
+        self._cnstr_wd = self._cnstr_wd.astype({'shift_allowed': float})
         return self._cnstr_wd
 
     def set_params(self, name: str, val: tuple):
@@ -63,13 +63,11 @@ class Model(object):
         Raises:
             ValueError: If the parameter or key is not found.
         """
-        try:
-            self._params.loc[self._params["par"] == name, val[0]] = val[1]
-        except:
-            if name not in self._params["par"].values:
-                raise ValueError("parameter '{}' not found".format(name))
-            if val[0] not in self._params.columns:
-                raise ValueError("key '{}' not found".format(val[0]))
+        if name not in self._params["par"].values:
+            raise ValueError("parameter '{}' not found".format(name))
+        if val[0] not in self._params.columns:
+            raise ValueError("key '{}' not found".format(val[0]))
+        self._params.loc[self._params["par"] == name, val[0]] = val[1]
 
     def integrate(self, params: list, ppm: list):
         """
@@ -83,5 +81,5 @@ class Model(object):
             float: The calculated integral.
         """
         sim_spectra = self.simulate(params, ppm)
-        integral = np.trapezoid(y=sim_spectra, x=ppm)
+        integral = trapezoid(y=sim_spectra, x=ppm)
         return integral

@@ -1,0 +1,4 @@
+include README.md LICENSE
+include constraints/*.txt
+recursive-include tests *.py
+recursive-include doc *.rst *.py *.txt *.csv *.ipynb *.jpg

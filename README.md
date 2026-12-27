@@ -1,7 +1,7 @@
 # MultiNMRFit
 
 [![Documentation Status](https://readthedocs.org/projects/multinmrfit/badge/?version=latest)](http://multinmrfit.readthedocs.io/?badge=latest)
-[![Python 3.8+](https://img.shields.io/badge/python-%3E%3D3.8-blue)](https://www.python.org/downloads/release/python-380/)
+[![Python 3.10–3.14](https://img.shields.io/badge/python-3.10--3.14-blue)](https://www.python.org/downloads/)
 
 ## What is MultiNMRFit?
 
@@ -29,23 +29,76 @@ Detailed documentation can be found online at Read the Docs ([https://multinmrfi
 
 ## Quick-start
 
-MultiNMRFit requires Python 3.8 or higher and run on all platforms (Windows, MacOS and Unix).
-Please check [the documentation](https://multinmrfit.readthedocs.io/en/latest/quickstart.html) for complete
-installation and usage instructions.
+MultiNMRFit 2.1.6 requires Python 3.10–3.14. Python 3.12 is the recommended
+default for a new installation. A clean environment avoids conflicts with
+NumPy, pandas, SciPy and the GUI dependencies installed by other software.
 
-Use `pip` to **install PhysioFit from GitHub**:
+### Install with Miniconda/Anaconda (Windows, macOS, Linux)
 
-```bash
-$ pip install multinmrfit
-```
-
-Then, start the graphical interface with:
+Open Anaconda Prompt on Windows, or a terminal on macOS/Linux:
 
 ```bash
-$ nmrfit
+conda create -n multinmrfit python=3.12 pip
+conda activate multinmrfit
+python -m pip install --upgrade pip
+python -m pip install multinmrfit
+nmrfit
 ```
 
-MultiNMRFit is also available as a Python library.
+### Install with standard Python
+
+Windows (PowerShell; no activation required):
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install multinmrfit
+.\.venv\Scripts\python.exe -m multinmrfit
+```
+
+macOS/Linux:
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install multinmrfit
+.venv/bin/python -m multinmrfit
+```
+
+To install this source repository instead of the published PyPI release,
+extract it, enter the repository directory, and replace the package install
+command with `python -m pip install .` (using the same environment's Python).
+For developers, `python -m pip install -e ".[test]"` enables editable installation
+and tests.
+
+### Troubleshooting
+
+From the same Python environment, run:
+
+```bash
+python -m pip check
+python -m multinmrfit --diagnose
+```
+
+The diagnostic prints dependency versions, the Python interpreter, and import
+errors, including scientific and GUI dependencies. Send this output and the
+full traceback when reporting a problem. Avoid manually upgrading/downgrading
+only NumPy in an existing environment; create a new environment instead.
+
+MultiNMRFit supports NumPy 1.26 and NumPy 2.x. For an optional tested legacy stack
+from this repository on Python 3.12, use a fresh environment and install with
+`python -m pip install -c constraints/numpy1.txt .`.
+NumPy 1.26 does not support Python 3.13 or 3.14.
+
+Existing process files (`.pkl`) keep the same format. New saves omit the private
+SciPy inverse-Hessian operator (the fitted parameters and their uncertainties
+are retained). The loader also handles a known SciPy version mismatch in
+older files. Only open pickle files you trust. Use the original environment
+if loading still fails; pickle compatibility depends on Python and
+third-party packages.
+Always retain exported TSV data and backups of process files.
+
+MultiNMRFit is also available as a Python library. See the [documentation](https://multinmrfit.readthedocs.io/).
 
 ## Bug and feature requests
 
@@ -59,8 +112,9 @@ Contributions are very welcome! :heart:
 
 ### Local install with pip
 
-In development mode, do a `pip install -e /path/to/MultiNMRFit` to install
-locally the development version.
+In development mode, run `python -m pip install -e ".[test]"` from the repository.
+Run the regression tests with `python -m pytest -q`. Build distribution files with
+`python -m pip install build` followed by `python -m build`.
 
 ### Build the documentation locally
 

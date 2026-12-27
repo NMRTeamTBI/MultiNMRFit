@@ -1,16 +1,8 @@
 sphinx
-nmrglue
-numpy
-pandas
-scipy
-sess_i
-streamlit
-plotly
 jupyter_client
 ipykernel
 nbsphinx
 sphinx-argparse
 sphinxcontrib-napoleon
 sphinx-rtd-theme
-autodoc
 pandoc

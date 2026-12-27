@@ -10,10 +10,39 @@ from plotly.subplots import make_subplots
 import multinmrfit.base.io as io
 import multinmrfit.base.spectrum as spectrum
 import copy
+from numbers import Real
+import os
+import tempfile
+from scipy.optimize import OptimizeResult
 
 
 # create logger
 logger = logging.getLogger(__name__)
+
+
+class _ProcessPickler(pickle.Pickler):
+    """Serialize results without SciPy's version-specific Hessian operator."""
+
+    def reducer_override(self, obj):
+        if isinstance(obj, OptimizeResult) and 'hess_inv' in obj:
+            # Standard deviations are already available in the parameter table.
+            # Do not change the in-memory results or affect copy.deepcopy().
+            return OptimizeResult, ({key: value for key, value in obj.items() if key != 'hess_inv'},)
+        return NotImplemented
+
+
+class _DiscardedLegacyHessian:
+    """Placeholder only for obsolete SciPy Hessians in trusted old pickles."""
+
+    def __setstate__(self, state):
+        pass
+
+
+class _LegacyProcessUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        if module in ('scipy.optimize._lbfgsb_py', 'scipy.optimize.lbfgsb') and name == 'LbfgsInvHessProduct':
+            return _DiscardedLegacyHessian
+        return super().find_class(module, name)
 
 
 class Process(object):
@@ -79,8 +108,11 @@ class Process(object):
         # get list of spectra
         self.spectra_list = list(range(0, self.exp_dim[0]))
 
-        # set default window (full spectrum)
-        window = (max(self.ppm_full[:, -1]), min(self.ppm_full[:, 0]))
+        # Use the common range, irrespective of ascending/descending ppm order.
+        window = (float(self.ppm_full.min(axis=1).max()),
+                  float(self.ppm_full.max(axis=1).min()))
+        if window[0] >= window[1]:
+            raise ValueError("Spectra do not share a non-empty chemical shift range.")
 
         # create default spectrum
         self.set_current_spectrum(dataset.get("rowno", self.names[0]), window=window)
@@ -88,13 +120,14 @@ class Process(object):
     def clean_empty_rows(self):
         """ Removes rows filled with 0 
         """
-        clean_data = self.data_full[~np.all(self.data_full == 0, axis=1)]
-        clean_ppm_full = self.ppm_full[~np.all(self.data_full == 0, axis=1)]
-
-        self.data_full = clean_data
-        self.ppm_full = clean_ppm_full
-
-        self.names = self.names[:self.data_full.shape[0]]
+        if not (np.isfinite(self.data_full).all() and np.isfinite(self.ppm_full).all()):
+            raise ValueError("Spectral data must contain finite numeric values.")
+        keep = ~np.all(self.data_full == 0, axis=1)
+        if not keep.any():
+            raise ValueError("No non-zero spectra were found.")
+        self.data_full = self.data_full[keep]
+        self.ppm_full = self.ppm_full[keep]
+        self.names = [name for name, retained in zip(self.names, keep) if retained]
 
     def add_region(self):
         self.results[self.current_spectrum.rowno] = self.results.get(self.current_spectrum.rowno, {})
@@ -125,8 +158,9 @@ class Process(object):
             pp_threshold (int | float): threshold value for peak detection.
         """
 
-        if type(pp_threshold) != float:
-            raise ValueError(f"Peak picking threshold must be numeric.")
+        if isinstance(pp_threshold, (bool, np.bool_)) or not isinstance(pp_threshold, Real) or not np.isfinite(pp_threshold):
+            raise ValueError("Peak picking threshold must be a finite number.")
+        pp_threshold = float(pp_threshold)
 
         # update threshold
         self.current_spectrum.peakpicking_threshold = pp_threshold
@@ -142,6 +176,10 @@ class Process(object):
             window (tuple, optional): lower and upper bounds of the window of interest (in ppm) or full spectrum if None. Defaults to None.
         """
 
+        if window is None:
+            ppm = self.ppm_full[self.names.index(rowno)]
+            window = (float(ppm.min()), float(ppm.max()))
+        window = tuple(sorted(window))
         region = str(round(window[0], 3)) + " | " + str(round(window[1], 3))
 
         if self.results.get(rowno, {}).get(region, None) is None:
@@ -407,7 +445,7 @@ class Process(object):
         # if some initial parameters are outside the bounds, adjust bounds
         # identify params with negative initial values
         mask_neg = (params['ini'] < 0)
-        mask_pos = [not i for i in mask_neg]
+        mask_pos = ~mask_neg
         # set lower bounds
         mask = (params['ini'] < params['lb'])
         params.loc[(mask & mask_neg), "lb"] = params.loc[(mask & mask_neg), "ini"]*10
@@ -462,21 +500,54 @@ class Process(object):
         # fit
         self.results[rowno][region].fit(method=method)
 
+    @classmethod
+    def load_process_from_file(cls, source):
+        """Load a trusted process pickle, including the known pre-1.18 SciPy format.
+
+        This is not a safe unpickler for untrusted files. Other dependency
+        incompatibilities may still require the original environment.
+        """
+        if isinstance(source, (str, os.PathLike)):
+            with open(source, 'rb') as stream:
+                return cls.load_process_from_file(stream)
+        source.seek(0)
+        try:
+            process = pd.read_pickle(source)
+        except KeyError as exc:
+            if exc.args != ('_xp',):
+                raise
+            # SciPy's old L-BFGS-B operator lacks a field required by newer
+            # LinearOperator implementations. It is not needed to display or
+            # reuse the saved results. Retry only for this known failure.
+            source.seek(0)
+            process = _LegacyProcessUnpickler(source).load()
+        if not isinstance(process, cls):
+            raise TypeError("Not a MultiNMRFit process file.")
+        spectra = [process.current_spectrum]
+        spectra.extend(sp for regions in process.results.values() for sp in regions.values())
+        for sp in spectra:
+            if sp is not None and sp.fit_results is not None:
+                if isinstance(sp.fit_results.get('hess_inv'), _DiscardedLegacyHessian):
+                    sp.fit_results.pop('hess_inv', None)
+        return process
+
     def save_process_to_file(self):
 
         output_path = Path(self.output_res_path, self.output_res_folder)
-        output_file_tmp = Path(output_path, self.filename + "_tmp.pkl")
         output_file = Path(output_path, self.filename + ".pkl")
-
-        Path(output_path).mkdir(parents=True, exist_ok=True)
-
+        output_file_tmp = None
         try:
-            with open(output_file_tmp, 'wb') as file:
-                pickle.dump(self, file)
-            output_file.unlink(missing_ok=True)
-            output_file_tmp.rename(output_file)
+            output_path.mkdir(parents=True, exist_ok=True)
+            # Replace only after a complete save; retain the previous file on failure.
+            with tempfile.NamedTemporaryFile(mode='wb', dir=output_path, suffix='.tmp', delete=False) as file:
+                output_file_tmp = Path(file.name)
+                _ProcessPickler(file).dump(self)
+            os.replace(output_file_tmp, output_file)
         except Exception as e:
-            raise ValueError(f"An unknown error has occured when saving the process file: {e}")
+            raise ValueError(f"Could not save process file '{output_file}': {e}") from e
+        finally:
+            if output_file_tmp is not None:
+                output_file_tmp.unlink(missing_ok=True)
 
     def consolidate_results(self):
         consolidated_results = []

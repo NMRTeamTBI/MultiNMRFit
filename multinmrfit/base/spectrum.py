@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import nmrglue as ng
 from scipy.optimize import minimize, differential_evolution
+from scipy.integrate import trapezoid
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 #from functools import reduce
@@ -17,9 +18,6 @@ import multinmrfit.base.io as io
 # create logger
 logger = logging.getLogger(__name__)
 
-# np.trapz deprecated in numpy 2.4.0, use np.trapezoid
-# this code maintains compatibility
-np.trapezoid = getattr(np, "trapezoid", np.trapz)
 
 
 class Spectrum(object):
@@ -217,8 +215,10 @@ class Spectrum(object):
 
         # check initial values & bounds are numeric
         for i in ['ini', 'lb', 'ub']:
-            if not np.issubdtype(self.params[i].dtype, np.number):
+            if not pd.api.types.is_numeric_dtype(self.params[i]):
                 raise ValueError("Values '{}' must be numeric for all parameters.".format(i))
+            if not np.isfinite(self.params[i].to_numpy(dtype=float, na_value=np.nan)).all():
+                raise ValueError("Values '{}' must be finite for all parameters.".format(i))
 
         # check initial values are within bounds
         test_bounds = (self.params['ini'] < self.params['lb']) | (self.params['ini'] > self.params['ub'])
@@ -239,6 +239,10 @@ class Spectrum(object):
         """
 
         npar = len(res.x)
+        # SciPy omits the inverse Hessian when all parameters are fixed.
+        # An unavailable uncertainty estimate must not abort an otherwise valid fit.
+        if getattr(res, 'hess_inv', None) is None:
+            return np.full(npar, np.nan)
         tmp_i = np.zeros(npar)
         standard_deviations = np.array([np.inf]*npar)
 
@@ -277,41 +281,20 @@ class Spectrum(object):
 
         logger.debug("peak peaking")
 
-        # perform peak picking
-        try:
-            peak_table = ng.peakpick.pick(self.intensity, pthres=threshold, algorithm='downward')
-            peak_table = pd.DataFrame(peak_table)
-
-        except:
-            logger.debug("No peak found.")
-            peak_table = pd.DataFrame(columns=['X_AXIS', 'cID', 'X_LW', 'VOL'])
-
+        # Only peak positions are used by MultiNMRFit. Avoid constructing
+        # nmrglue's record table (which can fail when no peaks are present).
+        locations = ng.peakpick.pick(
+            self.intensity.to_numpy(dtype=float), pthres=threshold,
+            algorithm='downward', est_params=False, cluster=False, table=False
+        )
         self.peakpicking_threshold = threshold
-
-        # add chemical shifts in ppm
-        peak_table.insert(0, 'ppm', [self.ppm[int(i)] for i in peak_table['X_AXIS'].values])
-
-        # add intensities
-        peak_table.insert(0, 'intensity', [self.intensity[int(i)] for i in peak_table['X_AXIS'].values])
-
-        # drop peak position in points, volumes and linewidths in points
-        peak_table.drop(['X_AXIS', 'VOL', 'cID'], axis=1, inplace=True)
-        # all clear cluster_ids from nmrglue to be replace from cluster_ids from mulitnmrfit
-        peak_table['cID'] = ""
-
-        # change type of the cluster column only to allow cluster names
-        peak_table["cID"] = peak_table['cID'].astype(str)
-
-        # sort by peak position in ppm
-        peak_table.sort_values(by=['ppm'], inplace=True)
-
-        # Change Column names
-        peak_table.reset_index(inplace=True, drop=True)
-
-        # Change columns order
-        peak_table = peak_table[['ppm', 'intensity', 'X_LW', 'cID']]
-
-        peak_table.drop('X_LW', axis=1, inplace=True)
+        indices = [int(location[0]) for location in locations]
+        peak_table = pd.DataFrame({
+            'ppm': self.ppm.iloc[indices].to_numpy(dtype=float),
+            'intensity': self.intensity.iloc[indices].to_numpy(dtype=float),
+            'cID': pd.Series([''] * len(indices), dtype=object),
+        })
+        peak_table.sort_values(by='ppm', inplace=True, ignore_index=True)
 
         logger.debug("peak table\n{}".format(peak_table))
 
@@ -473,7 +456,7 @@ class Spectrum(object):
         scaling_factor = 1 if -1 < mean_sp < 1 else abs(mean_sp)
 
         # apply scaling factor on parameters (intensity & offset)
-        params_scaled = self.params.copy(deep=True)
+        params_scaled = self.params.astype({'ini': float, 'lb': float, 'ub': float}).copy(deep=True)
         params_scaled.loc[params_scaled['par'].isin(["intensity", "offset"]), ["ini", "lb", "ub"]] /= scaling_factor
 
         # set initial values
@@ -550,7 +533,7 @@ class Spectrum(object):
         """
 
         # integrate full spectrum
-        integral = np.trapezoid(y=self.intensity, x=self.ppm)
+        integral = trapezoid(y=self.intensity, x=self.ppm)
 
         return integral
 

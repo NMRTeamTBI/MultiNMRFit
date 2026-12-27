@@ -7,42 +7,39 @@ Quick start
 Installation
 ------------------------------------------------
 
-MultiNMRFit requires Python 3.8 or higher. If you do not have a Python environment
-configured on your computer, we recommend that you follow the instructions
-from `Anaconda <https://www.anaconda.com/download/>`_.
+MultiNMRFit 2.1.6 requires Python 3.10–3.14. We recommend Python 3.12
+in a fresh environment, rather than modifying the Python environment used
+by other scientific software.
 
-Then, open a terminal (e.g. run *Anaconda Prompt* if you have installed Anaconda) and type:
-
-.. code-block:: bash
-
-  pip install multinmrfit
-
-You are now ready to start MultiNMRFit.
-
-If this method does not work, you should ask your local system administrator or
-the IT department "how to install a Python 3 package from PyPi" on your computer.
-
-Alternatives & update
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-If you know that you do not have permission to install software systemwide,
-you can install MultiNMRFit into your user directory using the :samp:`--user` flag:
+With Miniconda or Anaconda, open a terminal (Anaconda Prompt on Windows):
 
 .. code-block:: bash
 
-  pip install --user multinmrfit
+  conda create -n multinmrfit python=3.12 pip
+  conda activate multinmrfit
+  python -m pip install --upgrade pip
+  python -m pip install multinmrfit
 
+Alternatively, create a standard Python virtual environment with
+:samp:`python -m venv .venv` and activate it (on Windows,
+:samp:`.venv\Scripts\activate.bat` in Command Prompt; on macOS/Linux,
+:samp:`source .venv/bin/activate`). Run the pip commands above within that
+environment.
 
-If you already have a previous version of MultiNMRFit installed, you can upgrade it to the latest version with:
+To install from a downloaded source repository, open a terminal in its root
+directory and run :samp:`python -m pip install .` in the fresh environment.
+To update a published release, use :samp:`python -m pip install --upgrade multinmrfit`.
+Do not mix packages from unrelated environments.
+
+For troubleshooting, run:
 
 .. code-block:: bash
 
-  pip install --upgrade multinmrfit
+  python -m pip check
+  python -m multinmrfit --diagnose
 
-
-Alternatively, you can also download all sources in a tarball from `GitHub <https://github.com/NMRTeamTBI/MultiNMRFit>`_,
-but it will be more difficult to update MultiNMRFit later on.
-
+This reports installed versions and verifies imports without launching the GUI.
+See the :ref:`failed_gui` FAQ if an error persists.
 
 Usage
 ------------------------------------------------
@@ -55,6 +52,8 @@ To start the Graphical User Interface, type in a terminal (Windows: *Anaconda Pr
 .. code-block:: bash
 
   nmrfit
+
+Alternatively use :samp:`python -m multinmrfit` to launch it with the active Python environment.
 
 The MultiNMRFit window will open. If the window fails to open, have a look at our
 :ref:`dedicated troubleshooting procedure <failed_gui>` to solve the problem.
@@ -72,6 +71,8 @@ The main processing steps can be performed via the menu on the left side bar:
 Details on MultiNMRFit usage can be found in the :ref:`tutorial` section.
 
 .. note:: The process is continuously and automatically saved as a pickle file in the output folder. To reopen the current processing state, just reopen this file by clicking on "Load a processing file - Browse files" on the side bar at the left.
+
+.. warning:: Only load pickle files from a trusted source. Python pickles are not guaranteed to be portable across dependency versions. Always keep original files and export TSV results.
 
 .. warning:: MultiNMRFit silently overwrites (results and processing) files if they already exist. So take care to copy your results elsewhere or to change the output path and/or filename if you want to protect them from overwriting.
 
