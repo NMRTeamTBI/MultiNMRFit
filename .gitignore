@@ -15,3 +15,6 @@ __pycache__/
 multinmrfit/ui/conf/default_conf.pickle
 multinmrfit/last_version.txt
 multinmrfit/models/model_acetate.py
+
+.venv/
+.pytest_cache/

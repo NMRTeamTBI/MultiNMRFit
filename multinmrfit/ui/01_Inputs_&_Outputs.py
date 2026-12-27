@@ -13,6 +13,9 @@ from sess_i.base.main import SessI
 from multinmrfit.base.process import Process
 import pandas as pd
 from pathlib import Path
+from packaging.version import Version
+from multinmrfit._paths import defaults_path, version_cache_path
+import logging
 
 
 session = SessI(
@@ -23,17 +26,30 @@ session = SessI(
 session.object_space["consolidate"] = True
 
 def save_defaults(options):
-    save_path = pathlib.Path(multinmrfit.__file__).resolve().parent / "ui" / "conf"
-    pathlib.Path(save_path).mkdir(parents=True, exist_ok=True)
-    with open(str(save_path / 'default_conf.pickle'), 'wb') as handle:
-        pickle.dump(options, handle, protocol=pickle.HIGHEST_PROTOCOL)
+    # Do not let a read-only installation or a non-writable user folder block loading.
+    # Dataset contents remain in the process file, not in application preferences.
+    try:
+        save_path = defaults_path()
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        with save_path.open('wb') as handle:
+            pickle.dump({**options, "txt_data": None}, handle, protocol=pickle.HIGHEST_PROTOCOL)
+    except OSError:
+        logging.getLogger(__name__).warning("Could not save MultiNMRFit preferences", exc_info=True)
 
 
 def load_defaults():
     try:
-        load_path = pathlib.Path(multinmrfit.__file__).resolve().parent / "ui" / "conf" / 'default_conf.pickle'
-        with open(str(load_path), 'rb') as handle:
+        load_path = defaults_path()
+        # Read older settings if present, but no longer write into site-packages.
+        if not load_path.exists():
+            load_path = Path(multinmrfit.__file__).resolve().parent / "ui" / "conf" / "default_conf.pickle"
+        with load_path.open('rb') as handle:
             options = pickle.load(handle)
+        if not isinstance(options, dict):
+            raise ValueError("Invalid preferences")
+        options["txt_data"] = None
+        options["input_expno"] = str(options.get("input_expno", 1))
+        options["input_procno"] = int(options.get("input_procno", 1))
 
     except:
         options = {
@@ -44,7 +60,7 @@ def load_defaults():
             "txt_data": None,
             "input_exp_data_path": "path/to/topspin/data/folder/",
             "input_exp_data_folder": "dataset_name",
-            "input_expno": 1,
+            "input_expno": "1",
             "input_procno": 1
         }
 
@@ -57,10 +73,8 @@ st.title(f"Welcome to multiNMRFit (v{multinmrfit.__version__})")
 
 update_info = st.empty()
 try:
-    pf_path = Path(multinmrfit.__file__).parent
-    with open(str(Path(pf_path, "last_version.txt")), "r") as f:
-        lastversion = f.read()
-    if lastversion != multinmrfit.__version__:
+    lastversion = version_cache_path().read_text(encoding="utf-8").strip()
+    if Version(lastversion) > Version(multinmrfit.__version__):
         # change the next line to streamlit
         update_info = st.info(
                     f'New version available (v{lastversion}). '
@@ -78,9 +92,11 @@ if uploaded_file is not None:
 
     # load process object
     with st.spinner('Loading process file...'):
-        with uploaded_file as file:
-            # process = pd.read_pickle(file)
-            process = pickle.load(file)
+        try:
+            process = Process.load_process_from_file(uploaded_file)
+        except Exception as exc:
+            st.error(f"Could not load process file: {exc}. Use a compatible Python/dependency environment.")
+            st.stop()
 
     # save in session state
     session.object_space["process"] = process
@@ -90,8 +106,8 @@ if uploaded_file is not None:
         analysis_type=process.analysis_type,
         input_exp_data_path=process.data_path,
         input_exp_data_folder=process.dataset,
-        input_expno=process.expno,
-        input_procno=process.procno,
+        input_expno=str(process.expno) if process.expno is not None else "1",
+        input_procno=int(process.procno) if process.procno is not None else 1,
         output_res_path=process.output_res_path,
         output_res_folder=process.output_res_folder,
         output_filename=process.filename,
@@ -168,6 +184,7 @@ with st.form('Inputs/Outputs'):
 
         if analysis_type == 'txt data':
             if disabled:
+                txt_data = session.object_space["process"].txt_data
                 st.write("File already loaded in current process.")
             else:
                 txt_data = None
@@ -243,7 +260,11 @@ if load_spectrum:
                 "txt_data": options["txt_data"],
             }
             # initialize process
-            process = Process(dataset)
+            try:
+                process = Process(dataset)
+            except (ValueError, TypeError, OSError) as exc:
+                st.error(str(exc))
+                st.stop()
             # save in session state
             session.object_space["process"] = process
 
@@ -256,8 +277,8 @@ if load_spectrum:
             process.filename = output_filename
 
         session.set_widget_defaults(
-            spectrum_limit_min=round(max(process.ppm_full[:, 0]), 2),
-            spectrum_limit_max=round(min(process.ppm_full[:, -1]), 2)
+            spectrum_limit_min=round(float(process.ppm_full.min()), 2),
+            spectrum_limit_max=round(float(process.ppm_full.max()), 2)
         )
 
 

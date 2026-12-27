@@ -19,7 +19,7 @@ session.object_space["consolidate"] = True
 
 def append_line(chem_shift, process, name):
     new_line = pd.DataFrame({"ppm": [chem_shift], "intensity": [process.get_current_intensity(chem_shift)], "cID": [name]})
-    process.current_spectrum.edited_peak_table = pd.concat([process.current_spectrum.edited_peak_table, new_line])
+    process.current_spectrum.edited_peak_table = pd.concat([process.current_spectrum.edited_peak_table, new_line], ignore_index=True)
 
 def update_params(process, parameters):
     process.update_params(parameters)
@@ -188,6 +188,8 @@ else:
         tmp = tmp[~tmp['cID'].isin(["", None])]
 
         if len(tmp.cID.values.tolist()):
+            if process.current_spectrum.user_models is None:
+                process.current_spectrum.user_models = {}
 
             with st.form("create model"):
 

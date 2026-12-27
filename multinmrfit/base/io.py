@@ -3,7 +3,6 @@ import pandas as pd
 import nmrglue as ng
 import numpy as np
 import importlib
-import os
 import multinmrfit
 import logging
 
@@ -26,13 +25,15 @@ class IoHandler():
         models = {}
         model_dir = Path(multinmrfit.__file__).parent / "models"
 
-        for file in os.listdir(str(model_dir)):
-            if "model_" in file:
-                logger.debug("add model from file '{}'".format(file))
-                module = importlib.import_module("multinmrfit.models.{}".format(file[:-3]))
-                model_class = getattr(module, "SignalModel")
-                logger.debug("model name: {}".format(model_class().name))
-                models[model_class().name] = model_class
+        for file in sorted(model_dir.glob("model_*.py")):
+            if not file.stem.isidentifier():
+                continue
+            logger.debug("add model from file '%s'", file.name)
+            module = importlib.import_module("multinmrfit.models.{}".format(file.stem))
+            model_class = getattr(module, "SignalModel")
+            model_name = model_class().name
+            logger.debug("model name: %s", model_name)
+            models[model_name] = model_class
 
         return models
 
@@ -49,7 +50,8 @@ class IoHandler():
 
             dataset["ppm"], dataset["intensity"] = self.filter_window(data.ppm, data.intensity, window)
         elif isinstance(data, dict):
-            dataset = data
+            dataset = data.copy()
+            dataset.setdefault("rowno", rowno)
             dataset["window"] = window
             dataset["ppm"], dataset["intensity"] = self.read_topspin_data(
                 dataset["data_path"], dataset["dataset"], dataset["expno"], dataset["procno"], rowno=dataset.get("rowno", None), window=window)
@@ -61,7 +63,7 @@ class IoHandler():
     def read_topspin_data(data_path, dataset, expno, procno, rowno=None, window=None):
 
         # get complete data path
-        full_path = Path(data_path, dataset, expno, 'pdata', procno)
+        full_path = Path(data_path, dataset, str(expno), 'pdata', str(procno))
 
         # get dimension
         ndim = 1 if rowno is None else 2
@@ -77,33 +79,25 @@ class IoHandler():
             data = data[int(rowno)]
         intensity = pd.Series(data)
 
-        # filter selected window
-        if window is not None:
-            mask = (ppm >= window[0]) & (ppm <= window[1])
-            ppm = ppm[mask]
-            intensity = intensity[mask]
-
-        # reset index
-        ppm.reset_index(inplace=True, drop=True)
-        intensity.reset_index(inplace=True, drop=True)
-
-        return ppm, intensity
+        return IoHandler.filter_window(ppm, intensity, window)
 
     @staticmethod
     def filter_window(ppm: list, intensity: list, window: tuple = None):
 
-        # filter selected window
+        # Use floating-point, position-aligned data, without mutating callers.
+        ppm = pd.Series(np.asarray(ppm, dtype=float))
+        intensity = pd.Series(np.asarray(intensity, dtype=float))
+        if len(ppm) != len(intensity):
+            raise ValueError("Chemical shifts and intensities must have the same length.")
+        if not (np.isfinite(ppm).all() and np.isfinite(intensity).all()):
+            raise ValueError("Spectral data must contain finite numeric values.")
         if window is not None:
-            # mask = (ppm >= window[0]) & (ppm <= window[1])
-            mask = (ppm >= np.min(window)) & (ppm <= np.max(window))
-
+            mask = (ppm >= min(window)) & (ppm <= max(window))
             ppm = ppm[mask]
             intensity = intensity[mask]
-
-        # reset index
-        ppm.reset_index(inplace=True, drop=True)
-        intensity.reset_index(inplace=True, drop=True)
-        return ppm, intensity
+        if len(ppm) < 2:
+            raise ValueError("The selected spectral window must contain at least two data points.")
+        return ppm.reset_index(drop=True), intensity.reset_index(drop=True)
 
     @staticmethod
     def load_1D_spectrum(data_path, dataset, procno, expno_list):
@@ -113,7 +107,7 @@ class IoHandler():
         for exp in expno_list:
 
             # get complete data path
-            full_path = Path(data_path, dataset, str(exp), 'pdata', procno)
+            full_path = Path(data_path, dataset, str(exp), 'pdata', str(procno))
 
             # read processed data
             try:
@@ -128,23 +122,34 @@ class IoHandler():
             except Exception as e:
                 raise ValueError("An unknown error has occurred when opening spectrum: '{}'. Please check your inputs.".format(e))
 
+        if not data_all:
+            raise ValueError("No experiment numbers were selected.")
         try:
-            data = np.array(data_all)
-            ppm_all = np.array(ppm_all)
-        except:
-            raise ValueError("All spectra do not have the same length.")
+            data = np.stack(data_all).astype(float)
+            ppm_all = np.stack(ppm_all).astype(float)
+        except ValueError as exc:
+            raise ValueError("All spectra must have the same length and contain numeric values.") from exc
 
         return ppm_all, data, expno_list
 
     @staticmethod
     def load_txt_spectrum(txt_data):
-        if "ppm" not in txt_data.columns:
+        if not isinstance(txt_data, pd.DataFrame) or "ppm" not in txt_data.columns:
             raise ValueError("Column 'ppm' missing")
-        ppm = txt_data.ppm.values.tolist()
-        data = np.array(txt_data.loc[:, txt_data.columns != 'ppm']).transpose()
-        names = [int(i) for i in txt_data.columns[txt_data.columns != 'ppm'].tolist()]
-
-        ppm_all = np.array([ppm for l in range(data.shape[0])])
+        columns = txt_data.columns[txt_data.columns != 'ppm']
+        if not len(columns):
+            raise ValueError("At least one spectrum column is required.")
+        try:
+            names = [int(i) for i in columns]
+            ppm = txt_data['ppm'].to_numpy(dtype=float)
+            data = txt_data.loc[:, columns].to_numpy(dtype=float).T
+        except (ValueError, TypeError) as exc:
+            raise ValueError("Spectrum columns must have integer names and all data must be numeric.") from exc
+        if len(set(names)) != len(names):
+            raise ValueError("Spectrum column names must be unique.")
+        if len(ppm) < 2 or not (np.isfinite(ppm).all() and np.isfinite(data).all()):
+            raise ValueError("Spectral data must contain at least two points and only finite values.")
+        ppm_all = np.tile(ppm, (data.shape[0], 1))
 
         return ppm_all, data, names
 
@@ -158,7 +163,7 @@ class IoHandler():
         """
         # get complete data path
 
-        full_path = Path(data_path, dataset, expno, 'pdata', procno)
+        full_path = Path(data_path, dataset, str(expno), 'pdata', str(procno))
 
         # read processed data
         try:
